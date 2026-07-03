@@ -1,0 +1,21 @@
+# Local credentials — never commit
+src/config.h
+config.h
+
+# Arduino / PlatformIO build artefacts
+.pio/
+.pioenvs/
+.piolibdeps/
+build/
+*.hex
+*.bin
+*.elf
+*.map
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+Thumbs.db
