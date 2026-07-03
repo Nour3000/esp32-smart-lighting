@@ -4,7 +4,7 @@
 
 ### Éclairage public adaptatif — fusion de capteurs, commande PWM, télémétrie Firebase et supervision Node-RED
 
-*Adaptive public lighting — sensor fusion, PWM control, Firebase telemetry & remote Node-RED supervision.*
+*Adaptive public lighting node — sensor fusion, PWM control, Firebase telemetry & remote Node-RED supervision.*
 
 <br>
 
@@ -23,26 +23,26 @@
 
 <div align="center">
   <img src="docs/images/hardware_day.jpg" alt="Prototype en plein jour — LEDs éteintes" width="46%"/>
-  <img src="docs/images/hardware_night_motion.jpg" alt="Prototype la nuit avec détection de mouvement — LEDs à 100%" width="46%"/>
+  <img src="docs/images/hardware_night_motion.png" alt="Prototype la nuit avec mouvement — LEDs à 100%" width="46%"/>
   <br>
-  <sub><i>À gauche : comportement en plein jour — LEDs éteintes (LDR ≥ 800). À droite : nuit avec mouvement détecté — LEDs à 100 %.</i></sub>
+  <sub><i>Left: daytime — LEDs off (LDR ≥ 800). Right: night with motion detected — LEDs at full brightness.</i></sub>
 </div>
 
 ---
 
 ## En bref / At a glance
 
-Un lampadaire public consomme la même puissance à 3h du matin dans une rue vide qu'à 21h en heure de pointe. Ce projet répond à ce problème avec un nœud IoT autonome construit autour d'un ESP32 : la luminosité de la LED s'adapte en temps réel à la lumière ambiante, à la présence humaine et aux conditions météorologiques — sans aucune configuration distante, et sans jamais laisser la lampe à pleine puissance toute la nuit.
+A public streetlight runs at the same power at 3 AM in an empty street as it does at 9 PM during rush hour. This project addresses that with an autonomous IoT node built around an ESP32: the LED brightness adapts in real time to ambient light, human presence, and weather conditions — entirely on-device, no remote configuration required.
 
-> An ESP32 node that reads ambient light, detects human presence, and monitors temperature and humidity to decide in real time how bright a public lamp should be — entirely on-device, with cloud telemetry and remote supervision as a bonus.
+> Sensor data drives a PWM command. The cloud and dashboard come on top, for supervision and remote override — not for the core decision loop.
 
 | | |
 |---|---|
-| **Capteurs** | LDR (luminosité) · PIR HC-SR501 (présence) · DHT22 (température + humidité) |
-| **Actuateur** | LED PWM 8 bits — 5 niveaux de puissance |
-| **Affichage local** | LCD 16×2 I²C — données en temps réel |
-| **Cloud** | Firebase Realtime Database — télémétrie toutes les 2 s |
-| **Supervision** | Node-RED — dashboard + commande à distance |
+| **Capteurs / Sensors** | LDR · PIR HC-SR501 · DHT22 (T° + humidity) |
+| **Actuateur / Actuator** | 8-bit PWM LED — 5 brightness levels |
+| **Affichage local / Local display** | 16×2 I²C LCD — live sensor readout |
+| **Cloud** | Firebase Realtime Database — telemetry every 2 s |
+| **Supervision** | Node-RED dashboard + remote LED override |
 
 ---
 
@@ -51,138 +51,139 @@ Un lampadaire public consomme la même puissance à 3h du matin dans une rue vid
 <div align="center">
   <img src="docs/images/wokwi_simulation.png" alt="Simulation Wokwi — crépuscule, LED à 80%" width="72%"/>
   <br>
-  <sub><i>Simulation Wokwi : conditions crépusculaires (LDR = 69 lx), aucun mouvement → LED à 80 %.</i></sub>
+  <sub><i>Wokwi simulation: twilight conditions (LDR = 69 lx), no motion → LED at 80%.</i></sub>
 </div>
 
 <br>
 
 <div align="center">
-  <img src="docs/images/hardware_night_idle.jpg" alt="Prototype la nuit sans mouvement — LED1 à 40%" width="55%"/>
+  <img src="docs/images/hardware_night_idle.png" alt="Nuit sans mouvement — LED1 à 40%" width="55%"/>
   <br>
-  <sub><i>Nuit, aucun mouvement : LED1 à 40 % (niveau veille), LED2 éteinte.</i></sub>
+  <sub><i>Night, no motion detected: LED1 at 40% idle level, LED2 off.</i></sub>
 </div>
 
 ---
 
 ## Logique d'éclairage / Lighting logic
 
-La décision se prend en deux étapes à chaque cycle de 500 ms.
+The decision runs every 500 ms in two stages.
 
-**Étape 1 — Override météo.** Des conditions de brouillard ou de brume forcent la lampe à une luminosité fixe élevée, indépendamment de la lumière ambiante ou du mouvement. La sécurité routière passe avant l'économie d'énergie.
+**Stage 1 — Weather override.** Fog or mist conditions force the lamp to a fixed high brightness regardless of ambient light or motion. Road safety takes priority over energy savings.
 
-| Condition | Alerte | LED |
-|-----------|--------|:---:|
-| T < 0 °C **et** HR > 95 % | Brouillard | 100 % |
-| T < 2 °C **et** HR > 90 % | Brume | 80 % |
+| Condition | Alert | LED |
+|-----------|-------|:---:|
+| T < 0 °C **and** RH > 95 % | Fog | 100 % |
+| T < 2 °C **and** RH > 90 % | Mist | 80 % |
 
-**Étape 2 — Luminosité adaptative.** Hors alerte météo, la valeur LDR est discrétisée en quatre régimes. Dans chaque régime actif, une détection PIR augmente la puissance au niveau "avec mouvement" et déclenche un **maintien de 30 secondes** : la lampe reste à cette puissance pendant 30 s après la dernière détection, avant de redescendre au niveau veille. Sans ce maintien, la lampe clignoterait à chaque fois que quelqu'un passe et que le PIR reperd le signal.
+**Stage 2 — Adaptive brightness.** When no weather alert is active, the LDR reading is mapped to four regimes. A PIR detection raises power to the "with motion" level and starts a **30-second latch** — the lamp holds that level for 30 s after the last detection before stepping back to idle. Without this latch, the lamp would flicker every time someone walks past and the PIR briefly drops its signal.
 
-| Luminosité (LDR) | Régime | Avec mouvement | Veille |
+| Luminosité / Ambient light (LDR) | Régime / Regime | Avec mouvement / With motion | Veille / Idle |
 |:---:|---|:---:|:---:|
-| ≥ 800 | Jour | 0 % | 0 % |
-| 500 – 799 | Aube / crépuscule | 60 % | 40 % |
-| 200 – 499 | Soir | 80 % | 60 % |
-| < 200 | Nuit profonde | 100 % | 80 % |
+| ≥ 800 | Jour / Daylight | 0 % | 0 % |
+| 500 – 799 | Aube / Dawn – dusk | 60 % | 40 % |
+| 200 – 499 | Crépuscule / Twilight | 80 % | 60 % |
+| < 200 | Nuit / Night | 100 % | 80 % |
 
 ---
 
 ## Architecture
 
 ```
-+------------------+        +-------------------+   Wi-Fi   +----------------+
-|    Capteurs      |        |       ESP32        | <-------> | Firebase RTDB  |
-|                  | -----> |                   |           |                |
-|  DHT22 (T + HR)  |        |  lecture capteurs  |           |  /DHT22/Temp   |
-|  LDR (lumière)   |        |  logique PWM       |           |  /DHT22/Hum    |
-|  PIR (présence)  |        |  affichage LCD     |           |  /LED_Status   |
-+------------------+        |  push Firebase     |           +-------+--------+
-                            |                   |                   |
-+------------------+        +--------+----------+                   v
-|  LCD 16×2 I²C   | <------|        |                    +----------------+
-+------------------+        |        |                    |   Node-RED     |
-                            v        |                    |   dashboard    |
-                       +---------+   |                    +----------------+
-                       | LED PWM |   |
-                       +---------+   |
++------------------+        +--------------------+   Wi-Fi   +----------------+
+|    Capteurs      |        |       ESP32         | <-------> | Firebase RTDB  |
+|    Sensors       | -----> |                    |           |                |
+|  DHT22 (T + RH)  |        |  sensor read        |           |  /DHT22/Temp   |
+|  LDR (light)     |        |  PWM logic          |           |  /DHT22/Hum    |
+|  PIR (motion)    |        |  LCD refresh        |           |  /LED_Status   |
++------------------+        |  Firebase push      |           +-------+--------+
+                            |                    |                   |
++------------------+        +---------+----------+                   v
+|  LCD 16×2 I²C   | <-------|         |                   +----------------+
++------------------+         |         |                   |   Node-RED     |
+                             v         |                   |   dashboard    |
+                        +---------+    |                   +----------------+
+                        | LED PWM |    |
+                        +---------+    |
 ```
 
 <div align="center">
-  <img src="docs/images/nodered_flow.png" alt="Flow Node-RED — requêtes HTTP Firebase, jauges et switch LED" width="72%"/>
+  <img src="docs/images/nodered_flow.png" alt="Flow Node-RED" width="72%"/>
   <br>
-  <sub><i>Flow Node-RED : requêtes HTTP cadencées vers Firebase, jauges température et humidité, switch de commande manuelle de la LED.</i></sub>
+  <sub><i>Node-RED flow: timed HTTP requests pull T° and humidity from Firebase; a toggle switch writes back to /LED_Status for remote override.</i></sub>
 </div>
 
 <br>
 
 <div align="center">
-  <img src="docs/images/nodered_dashboard.png" alt="Dashboard Node-RED — Temperature 24.8°C, Humidité 80%, switch LED" width="72%"/>
+  <img src="docs/images/nodered_dashboard.png" alt="Dashboard Node-RED — T: 24.8°C, H: 80%, LED switch" width="72%"/>
   <br>
-  <sub><i>Dashboard Node-RED : température (24,8 °C), humidité (80 %), historiques et commande distante de la LED.</i></sub>
+  <sub><i>Node-RED dashboard: live temperature (24.8 °C) and humidity (80 %), historical charts, and remote LED toggle.</i></sub>
 </div>
 
 <br>
 
 <div align="center">
-  <img src="docs/images/firebase_rtdb.png" alt="Firebase Realtime Database — DHT22/Temp: 24.8, DHT22/Humidity: 80, LED_Status: false" width="60%"/>
+  <img src="docs/images/firebase_rtdb.png" alt="Firebase Realtime Database" width="60%"/>
   <br>
-  <sub><i>Firebase Realtime Database : température et humidité mises à jour toutes les 2 s par l'ESP32.</i></sub>
+  <sub><i>Firebase Realtime Database: temperature and humidity pushed every 2 s by the ESP32.</i></sub>
 </div>
 
 ---
 
 ## Matériel / Hardware
 
-| Composant | Référence | Broche ESP32 |
-|-----------|-----------|:---:|
+| Composant / Component | Référence / Reference | Broche ESP32 / Pin |
+|-----------------------|-----------------------|:------------------:|
 | Microcontrôleur | ESP32 DevKit v1 | — |
 | Capteur T° + HR | DHT22 | GPIO 5 |
-| Capteur luminosité | LDR + pont diviseur 10 kΩ | GPIO 32 |
+| Capteur luminosité | LDR + 10 kΩ divider | GPIO 32 |
 | Capteur mouvement | HC-SR501 PIR | GPIO 23 |
-| Sortie LED | LED haute luminosité | GPIO 4 |
-| Afficheur local | LCD 16×2 + PCF8574 I²C (0x27) | SDA / SCL |
+| Sortie LED | High-brightness LED | GPIO 4 |
+| Afficheur local | 16×2 LCD + PCF8574 I²C (0x27) | SDA / SCL |
 
 ---
 
 ## Démarrage / Getting started
 
-### Prérequis
+### Prérequis / Prerequisites
 
-- Arduino IDE 2.x + support ESP32 (Espressif)
-- Bibliothèques : `FirebaseClient` (mobizt) · `DHT sensor library` (Adafruit) · `LiquidCrystal_I2C`
+- Arduino IDE 2.x + ESP32 board support (Espressif)
+- Libraries: `FirebaseClient` (mobizt) · `DHT sensor library` (Adafruit) · `LiquidCrystal_I2C`
 
-### Configuration des credentials
+### Credentials
 
 ```bash
 cp src/config.example.h src/config.h
-# Remplir src/config.h avec ses propres valeurs
+# Fill in src/config.h with your own values
 ```
 
 ```c
-#define WIFI_SSID       "votre_ssid"
-#define WIFI_PASSWORD   "votre_mot_de_passe"
-#define DATABASE_URL    "https://votre-projet-default-rtdb.firebaseio.com/"
-#define DATABASE_SECRET "votre_cle_firebase"
+#define WIFI_SSID       "your_ssid"
+#define WIFI_PASSWORD   "your_password"
+#define DATABASE_URL    "https://your-project-default-rtdb.firebaseio.com/"
+#define DATABASE_SECRET "your_firebase_secret"
 ```
 
-`config.h` est listé dans `.gitignore` — il ne sera jamais commité.
+`config.h` is listed in `.gitignore` — it will never be committed.
 
 ### Flash
 
-Ouvrir `src/pfa1.ino` dans Arduino IDE → sélectionner **ESP32 Dev Module** → **Upload**. Moniteur série à **115200 baud**.
+Open `src/pfa1.ino` in Arduino IDE → select **ESP32 Dev Module** → **Upload**. Serial monitor at **115200 baud**.
 
-### Simulation (sans matériel)
+### Simulation / Wokwi
 
-Le même code tourne dans [Wokwi](https://wokwi.com/) sans aucun composant physique. Définir `WIFI_SSID = "Wokwi-GUEST"` et `WIFI_PASSWORD = ""` dans `config.h`.
+The same firmware runs in [Wokwi](https://wokwi.com/) without any physical hardware. Set `WIFI_SSID = "Wokwi-GUEST"` and `WIFI_PASSWORD = ""` in your local `config.h`. Import `src/diagram.json` to recreate the full circuit.
 
 ---
 
-## Structure du repo / Repository
+## Structure / Repository
 
 ```
 esp32-smart-lighting/
 ├── src/
-│   ├── pfa1.ino              # Firmware principal
-│   └── config.example.h      # Template credentials
+│   ├── pfa1.ino              # Firmware principal / Main firmware
+│   ├── config.example.h      # Template credentials
+│   └── diagram.json          # Wokwi circuit (optional)
 ├── docs/
 │   └── images/               # Photos hardware + captures
 ├── .gitignore
